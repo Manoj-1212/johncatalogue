@@ -35,12 +35,21 @@ log_error() {
 # Configuration - Edit these before running
 #################################################################################
 
-GITHUB_REPO="https://github.com/YOUR_USERNAME/johncatalogue.git"
+GITHUB_REPO="https://github.com/Manoj-1212/johncatalogue.git"
 APP_DIRECTORY="/var/www/johntailor"
-DOMAIN="your-domain.com"
+DOMAIN="your-public-ip-or-domain.com"  # Change to your public IP or domain
 DB_PASSWORD=$(openssl rand -base64 24)
 JWT_SECRET=$(openssl rand -base64 32)
 NODE_ENV="production"
+
+# Detect if DOMAIN is an IP address
+if [[ $DOMAIN =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+    USE_HTTPS=false
+    log_info "IP address detected - SSL will be skipped"
+else
+    USE_HTTPS=true
+    log_info "Domain detected - SSL will be configured"
+fi
 
 #################################################################################
 # Pre-flight checks
@@ -184,7 +193,9 @@ log_info "Frontend built successfully"
 
 log_info "Step 8: Configuring Nginx..."
 
-tee /etc/nginx/sites-available/johntailor > /dev/null << EOF
+if [ "$USE_HTTPS" = true ]; then
+    # HTTPS configuration for domain
+    tee /etc/nginx/sites-available/johntailor > /dev/null << EOF
 upstream backend {
     server 127.0.0.1:4000;
     keepalive 32;
@@ -248,6 +259,55 @@ server {
     }
 }
 EOF
+else
+    # HTTP configuration for IP address (testing only)
+    tee /etc/nginx/sites-available/johntailor > /dev/null << EOF
+upstream backend {
+    server 127.0.0.1:4000;
+    keepalive 32;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name _;
+    client_max_body_size 20M;
+
+    # Gzip compression
+    gzip on;
+    gzip_types text/plain text/css text/xml text/javascript application/json application/javascript application/xml+rss application/atom+xml image/svg+xml;
+    gzip_vary on;
+    gzip_disable "msie6";
+
+    # Frontend static files
+    location / {
+        root $APP_DIRECTORY/client/dist;
+        try_files \$uri \$uri/ /index.html;
+        expires 1d;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # API proxy
+    location /api/ {
+        proxy_pass http://backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_request_buffering off;
+    }
+
+    # Uploads directory
+    location /uploads/ {
+        alias $APP_DIRECTORY/server/uploads/;
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+    }
+}
+EOF
+fi
 
 ln -sf /etc/nginx/sites-available/johntailor /etc/nginx/sites-enabled/
 rm -f /etc/nginx/sites-enabled/default
@@ -277,15 +337,20 @@ log_info "Backend started with PM2"
 
 log_info "Step 10: Setting up SSL..."
 
-apt install -y certbot python3-certbot-nginx
+if [ "$USE_HTTPS" = true ]; then
+    apt install -y certbot python3-certbot-nginx
 
-log_warn "Running certbot non-interactively..."
-certbot certonly --nginx -d $DOMAIN -d www.$DOMAIN --non-interactive --agree-tos --email admin@$DOMAIN || log_warn "Certbot setup - you may need to run manually: certbot certonly --nginx -d $DOMAIN"
+    log_warn "Running certbot non-interactively..."
+    certbot certonly --nginx -d $DOMAIN -d www.$DOMAIN --non-interactive --agree-tos --email admin@$DOMAIN || log_warn "Certbot setup - you may need to run manually: certbot certonly --nginx -d $DOMAIN"
 
-systemctl enable certbot.timer
-systemctl start certbot.timer
+    systemctl enable certbot.timer
+    systemctl start certbot.timer
 
-log_info "SSL setup initiated"
+    log_info "SSL setup initiated"
+else
+    log_warn "IP address detected - skipping SSL setup (HTTP only)"
+    log_warn "To enable HTTPS later, add a domain and run certbot manually"
+fi
 
 #################################################################################
 # Final Steps
@@ -296,8 +361,16 @@ log_info "================================"
 log_info "  Deployment Complete!"
 log_info "================================"
 log_info ""
-log_info "Application URL: https://$DOMAIN"
-log_info "Admin Login: https://$DOMAIN/admin"
+
+if [ "$USE_HTTPS" = true ]; then
+    log_info "Application URL: https://$DOMAIN"
+    log_info "Admin Login: https://$DOMAIN/admin"
+else
+    log_info "Application URL: http://$DOMAIN"
+    log_info "Admin Login: http://$DOMAIN/admin"
+    log_warn "Note: Running on HTTP (no SSL). For production, add a domain and re-run with HTTPS."
+fi
+
 log_info ""
 log_info "Save these credentials securely:"
 log_info "  Database Password: $DB_PASSWORD"
