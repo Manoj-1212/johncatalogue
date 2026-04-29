@@ -1,0 +1,62 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model CollarStyle {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  imageUrl    String   // stored filename, served at /uploads/collars/<file>
+  createdAt   DateTime @default(now())
+  composites  CompositeImage[]
+}
+
+model CuffStyle {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  imageUrl    String
+  createdAt   DateTime @default(now())
+  composites  CompositeImage[]
+}
+
+model Fabric {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  color       String?  // hex, for swatch fallback
+  imageUrl    String   // fabric texture thumbnail
+  createdAt   DateTime @default(now())
+  composites  CompositeImage[]
+}
+
+model CompositeImage {
+  id        String   @id @default(cuid())
+  collarId  String
+  cuffId    String
+  fabricId  String
+  imageUrl  String   // the pre-composited result image
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  collar    CollarStyle @relation(fields: [collarId], references: [id], onDelete: Cascade)
+  cuff      CuffStyle   @relation(fields: [cuffId],   references: [id], onDelete: Cascade)
+  fabric    Fabric      @relation(fields: [fabricId], references: [id], onDelete: Cascade)
+
+  @@unique([collarId, cuffId, fabricId])
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
